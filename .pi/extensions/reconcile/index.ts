@@ -26,10 +26,10 @@ export default function reconcile(pi: ExtensionAPI) {
 	pi.on("session_start", async (event, ctx) => {
 		pendingReconcile = true;
 		if (ctx.hasUI) {
-			const { totalTasks, activeTasks } = buildReconcileSummary();
+			const { shownTasks, activeTasks } = buildReconcileSummary();
 			ctx.ui.setStatus(
 				"firstmate",
-				`reconciled: ${totalTasks} task(s), ${activeTasks} active`,
+				`reconciled: ${shownTasks} task(s), ${activeTasks} active`,
 			);
 		}
 	});
@@ -65,7 +65,7 @@ export default function reconcile(pi: ExtensionAPI) {
 			);
 			if (ctx.hasUI) {
 				ctx.ui.notify(
-					`Reconciled: ${summary.totalTasks} task(s), ${summary.activeTasks} active`,
+					`Reconciled: ${summary.shownTasks} task(s), ${summary.activeTasks} active`,
 					"info",
 				);
 			}
