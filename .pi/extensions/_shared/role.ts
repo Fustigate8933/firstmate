@@ -14,28 +14,29 @@
  * they inherit firstmate's `.pi/extensions` wholesale. Ungated, a worker session
  * re-injects the full reconcile summary on start (measured: a 23,368-char blob
  * re-billed 62x ≈ 347k tokens / 6.8% of one crewmate session) and can install
- * agent-waits + consume the shared wake queue, stealing the primary's completions.
+ * agent-waits + drain the shared wake queue, racing the primary for completions.
  *
  * Role detection is EXPLICIT — never inferred from cwd, session id, or prompts
  * (a worktree is indistinguishable from any other checkout). Sources, in order:
  *
- *   1. `FM_ROLE` env var  — set by spawn.ts via `herdr tab create --env` (scout).
- *      It is part of the launched process environment, so it is already readable
- *      while extension factories run.
- *   2. `--fm-role <value>` extension CLI flag — set by spawn.ts in the pi launch
- *      args for both shapes (`buildPiArgs`). This is the only launcher-verified
- *      channel for ship: `herdr worktree create` and `herdr agent start` expose no
- *      env passthrough (verified against herdr 0.9.1 --help), while `pi` collects
- *      unknown long flags and applies them to registered extension flags after
- *      extension load (pi dist/cli/args.js → core/agent-session-services.js).
+ *   1. `FM_ROLE` env var — set by spawn.ts via `herdr tab create --env` (scout).
+ *   2. `--fm-role <value>` in the pi launch args — set by spawn.ts `buildPiArgs`
+ *      for BOTH shapes. `herdr worktree create` and `herdr agent start` expose no
+ *      env passthrough (verified against herdr 0.9.1 `--help`), so the pi command
+ *      line is the only launcher-verified channel for ship. pi accepts the flag
+ *      because ONE extension registers it (`extensions/role/index.ts`).
  *   3. Otherwise → PRIMARY. Fail safe: an operator running a bare `pi` in the
- *      firstmate repo keeps the old, fully-capable behavior; a worker never
- *      silently becomes the coordinator by omission.
+ *      firstmate repo keeps the fully-capable coordinator behavior.
  *
- * IMPORTANT: read the role from handlers (`session_start` and later), NOT from an
- * extension factory. pi applies CLI flag values AFTER extension factories run, so
- * `getFlag()` in a factory returns the default; only the env source is reliable
- * that early. `resolveRole()` therefore resolves lazily and caches per session.
+ * Two pi mechanics shaped this design (both verified in pi 0.79.10):
+ *  - `pi.getFlag()` is scoped to the CALLING extension: it returns undefined
+ *    unless that extension registered the flag, and a second extension that
+ *    registers the same flag name makes extension loading FAIL ("Flag
+ *    --fm-role conflicts with ..."). Hence exactly one registrar
+ *    (`extensions/role`) and argv — not getFlag — as the read channel.
+ *  - Extension flag VALUES are applied after extension factories run, so reading
+ *    a flag during a factory yields the default. Role is therefore resolved
+ *    lazily from handlers (`session_start` and later) and cached per session.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -65,51 +66,47 @@ export function parseRole(raw: unknown): FmRole | undefined {
 }
 
 /**
- * Role as known at extension-load time: env only. A `--fm-role` flag value is not
- * applied yet when factories run, so it must never be read here (it would resolve
- * to the default and, worse, could be cached). Used only where a decision must be
- * made before any handler runs; prefer `resolveRole(pi)` everywhere else.
+ * Register the `--fm-role` flag. Call this from EXACTLY ONE extension
+ * (`extensions/role/index.ts`) — pi rejects duplicate flag registrations across
+ * extensions, and `getFlag()` would not be readable elsewhere anyway.
  */
-export function roleFromEnv(
-	env: Record<string, string | undefined> = process.env,
-): FmRole | undefined {
+export function registerRoleFlag(pi: ExtensionAPI): void {
+	if (typeof pi.registerFlag !== "function") return;
+	pi.registerFlag(ROLE_FLAG, { description: FLAG_DESCRIPTION, type: "string", default: "" });
+}
+
+/** Role from the `FM_ROLE` env var (available at extension-load time). */
+export function roleFromEnv(env: Record<string, string | undefined> = process.env): FmRole | undefined {
 	return parseRole(env?.[ROLE_ENV]);
 }
 
-/** Per-session role cache (keyed by the ExtensionAPI instance, one per process). */
-const cache = new WeakMap<object, FmRole>();
-
-/** Register the `--fm-role` flag on this extension (idempotent per extension). */
-function ensureFlag(pi: ExtensionAPI): void {
-	if (typeof pi.registerFlag !== "function") return;
-	try {
-		pi.registerFlag(ROLE_FLAG, { description: FLAG_DESCRIPTION, type: "string", default: "" });
-	} catch {
-		// Already registered by this extension — harmless, value survives.
+/**
+ * Role from the pi command line: `--fm-role <value>` or `--fm-role=<value>`.
+ * Last occurrence wins. This is process-global, so every extension instance can
+ * read it regardless of which one registered the flag.
+ */
+export function roleFromArgv(argv: readonly string[] = process.argv): FmRole | undefined {
+	const prefix = `--${ROLE_FLAG}=`;
+	let found: FmRole | undefined;
+	for (let i = 0; i < argv.length; i++) {
+		const arg = argv[i];
+		if (arg.startsWith(prefix)) {
+			found = parseRole(arg.slice(prefix.length)) ?? found;
+		} else if (arg === `--${ROLE_FLAG}` && i + 1 < argv.length) {
+			found = parseRole(argv[i + 1]) ?? found;
+		}
 	}
+	return found;
 }
 
-/**
- * Resolve this session's role (cached). Call from handlers only.
- * env > --fm-role flag > primary.
- */
+/** Per-session role cache (one ExtensionAPI instance per pi process). */
+const cache = new WeakMap<object, FmRole>();
+
+/** Resolve this session's role (cached). Call from handlers only. */
 export function resolveRole(pi: ExtensionAPI): FmRole {
 	const cached = cache.get(pi as unknown as object);
 	if (cached) return cached;
-
-	ensureFlag(pi);
-
-	let role = roleFromEnv();
-	if (!role) {
-		let flagValue: unknown;
-		try {
-			flagValue = typeof pi.getFlag === "function" ? pi.getFlag(ROLE_FLAG) : undefined;
-		} catch {
-			flagValue = undefined;
-		}
-		role = parseRole(flagValue);
-	}
-	const resolved: FmRole = role ?? "primary";
+	const resolved: FmRole = roleFromEnv() ?? roleFromArgv() ?? "primary";
 	cache.set(pi as unknown as object, resolved);
 	return resolved;
 }
@@ -118,4 +115,3 @@ export function resolveRole(pi: ExtensionAPI): FmRole {
 export function isWorker(pi: ExtensionAPI): boolean {
 	return resolveRole(pi) === "worker";
 }
-
