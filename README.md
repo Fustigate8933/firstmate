@@ -36,10 +36,12 @@ ARCHITECTURE.md                design reference (ground truth)
   _shared/                     shared lib (no external deps beyond the Pi SDK)
     types.ts  paths.ts  toml.ts  store.ts  herdr.ts
     models.ts brief.ts  spawn.ts summary.ts notify.ts outcome.ts
+    role.ts                    runtime role gate (primary vs crewmate worker)
   reconcile/                   session-start + /reconcile disk reconciliation
   dispatch/                    /gpt /claude /kimi /glm + fm_* tools (dispatch/mgmt)
   completion-watch/            done/blocked detection → snapshot → wake → delivery
   afk/                         /afk away-mode toggle + notifications
+  role/                        declares --fm-role for spawned crewmates
 config/                        local choices (gitignored)
   backend  branch-prefix  model-policy.toml  crewmate-preamble.md
 data/                          durable memory
@@ -61,6 +63,29 @@ state/                         runtime memory (gitignored)
 | `fm_cleanup_task` (tool) | Remove a finished task's worktree/tab (manual) |
 | `/reconcile` | Re-read all on-disk state and report status |
 | `/afk` | Toggle away mode (proactive notifications) |
+
+## Tests
+
+`deno test` needs the Pi SDK typed, and this repo intentionally commits no deno
+config. Use a throwaway import map outside the repo:
+
+```sh
+cat > /tmp/fm-deno.json <<'JSON'
+{ "imports": {
+  "@earendil-works/pi-coding-agent": "npm:@earendil-works/pi-coding-agent@0.79.10",
+  "@earendil-works/pi-tui": "npm:@earendil-works/pi-tui@0.79.10",
+  "@earendil-works/pi-ai": "npm:@earendil-works/pi-ai@0.79.10",
+  "typebox": "npm:typebox@1.1.38"
+}, "nodeModulesDir": "auto" }
+JSON
+
+deno check --config /tmp/fm-deno.json $(find .pi/extensions -name '*.ts')
+deno test  --config /tmp/fm-deno.json --allow-all --no-check tests/
+```
+
+`--no-check` is only because of two PRE-EXISTING type errors in
+`dispatch/index.ts` (`ctx.scopedModels`, absent from `ExtensionContext`); they
+predate the role gate and are unrelated to it.
 
 ## Status
 
