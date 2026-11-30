@@ -264,6 +264,15 @@ export function doneSummary(project: string, id: string): string | undefined {
 	return undefined;
 }
 
+/**
+ * The status the rest of firstmate should report for a task: the durable `done:`
+ * marker is authoritative over the recorded status (§6), because a crewmate that
+ * finished before completion-watch snapshotted it must still read as done.
+ */
+export function effectiveStatus(rec: TaskRecord): TaskRecord["status"] {
+	return doneSummary(rec.project, rec.id) !== undefined ? "done" : rec.status;
+}
+
 // ──────────────────────────────────────────────────────────────────────────
 // Wake queue (state/.wake-queue) — APPEND-ONLY line-delimited JSON
 // ──────────────────────────────────────────────────────────────────────────

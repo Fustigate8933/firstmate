@@ -26,7 +26,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 
-import { makeRunner, tabClose, workspaceClose, worktreeRemove } from "../_shared/herdr.ts";
+import { performCleanup } from "../_shared/cleanup.ts";
+import { makeRunner } from "../_shared/herdr.ts";
 import { loadPolicy, selectModel, type ModelLike, type Shape } from "../_shared/models.ts";
 import {
 	nextTaskId,
@@ -35,7 +36,6 @@ import {
 	readTaskRecord,
 	registerProject,
 	setActiveProject,
-	updateTaskRecord,
 } from "../_shared/store.ts";
 import { appendAndReping, spawnCrewmate } from "../_shared/spawn.ts";
 import { isWorker } from "../_shared/role.ts";
@@ -389,19 +389,8 @@ export default function dispatch(pi: ExtensionAPI) {
 			const rec = readTaskRecord(params.project, params.id);
 			if (!rec) return { content: [{ type: "text", text: `No task record for ${params.project}/${params.id}.` }], details: {} };
 			const run = makeRunner((command, a, o) => pi.exec(command, a, o));
-			const notes: string[] = [];
-			try {
-				if (rec.shape === "ship" && rec.herdr.workspaceId) {
-					await worktreeRemove(run, { workspace: rec.herdr.workspaceId, force: true, trustRepository: true });
-					notes.push(`removed worktree workspace ${rec.herdr.workspaceId}`);
-				} else if (rec.herdr.tabId) {
-					await tabClose(run, rec.herdr.tabId);
-					notes.push(`closed tab ${rec.herdr.tabId}`);
-				}
-			} catch (e) {
-				notes.push(`cleanup warning: ${(e as Error).message}`);
-			}
-			updateTaskRecord(params.project, params.id, { status: "cleaned" });
+			// Removal mechanics are shared with the /fm-clean command (_shared/cleanup.ts).
+			const notes = await performCleanup(run, rec);
 			return {
 				content: [{ type: "text", text: `Cleaned ${params.project}/${params.id}. ${notes.join("; ")}. Outcome snapshot preserved in the record.` }],
 				details: {},
