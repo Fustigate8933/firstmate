@@ -26,7 +26,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 
-import { makeRunner, tabClose, workspaceClose, worktreeRemove } from "../_shared/herdr.ts";import { loadPolicy, selectModel, type ModelLike, type Shape } from "../_shared/models.ts";
+import { makeRunner, tabClose, workspaceClose, worktreeRemove } from "../_shared/herdr.ts";
+import { loadPolicy, selectModel, type ModelLike, type Shape } from "../_shared/models.ts";
 import {
 	nextTaskId,
 	readRegistry,
