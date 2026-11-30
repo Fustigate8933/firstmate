@@ -40,6 +40,7 @@ ARCHITECTURE.md                design reference (ground truth)
   dispatch/                    /gpt /claude /kimi /glm + fm_* tools (dispatch/mgmt)
   completion-watch/            done/blocked detection → snapshot → wake → delivery
   afk/                         /afk away-mode toggle + notifications
+  verbosity/                   /fm-verbose reconcile + wake detail toggle
 config/                        local choices (gitignored)
   backend  branch-prefix  model-policy.toml  crewmate-preamble.md
 data/                          durable memory
@@ -47,7 +48,7 @@ data/                          durable memory
   projects/<project>/tasks/<id>/{brief.md,record.json}
   projects/<project>/reports/<id>.md
 state/                         runtime memory (gitignored)
-  <project>/<id>.status  .wake-queue  .afk
+  <project>/<id>.status  .wake-queue  .afk  .verbose
 ```
 
 ## Commands & tools (what the first mate exposes)
@@ -61,6 +62,21 @@ state/                         runtime memory (gitignored)
 | `fm_cleanup_task` (tool) | Remove a finished task's worktree/tab (manual) |
 | `/reconcile` | Re-read all on-disk state and report status |
 | `/afk` | Toggle away mode (proactive notifications) |
+| `/fm-verbose` | Toggle verbose reconcile + crewmate-update output (`on`/`off`; default terse) |
+
+### Verbosity
+
+By default the injected reconcile summary and the "firstmate: crewmate updates"
+message are **terse**: at most three lines each (current state + task ids + a hint).
+`/fm-verbose` switches both to the full detail and persists the choice in
+`state/.verbose` (same mechanism as `/afk`). Cleaned tasks (worktree/tab removed)
+are never listed individually in either mode — only a compact count.
+
+## Tests
+
+```
+deno test --allow-env --allow-read --allow-write tests/
+```
 
 ## Status
 

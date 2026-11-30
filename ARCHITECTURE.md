@@ -319,6 +319,12 @@ firstmate-lite fights this three ways:
   memory.
 - **Manual command** (e.g. `/reconcile`): trigger the same re-read on demand, e.g.
   after being away.
+- **Display rule:** records with a terminal `cleaned` status (worktree/tab removed)
+  are never listed individually — only a compact "N cleaned hidden" count. Their
+  durable record + outcome snapshot stay on disk.
+- **Verbosity:** the reconciled summary and the "crewmate updates" wake message are
+  terse (≤3 lines) by default; `/fm-verbose` switches both to full detail and
+  persists the choice in `state/.verbose` (same mechanism as `/afk`).
 
 ### Pi-specific memory features worth adopting later (optional)
 - **Cheaper supervision branch** — run supervision/reconcile logic on a cheaper Pi
@@ -392,6 +398,7 @@ additional channel.
                                        #   (crewmate's `done:` marker lives here)
     .wake-queue                        # durable finished / decision events
     .afk                               # away-mode toggle state
+    .verbose                           # reconcile/wake verbosity toggle
   config/                              # local choices (gitignored)
     backend                            # = herdr
     model-policy                       # heavy/light + family rules
@@ -417,6 +424,7 @@ directories and are referenced by `data/projects.<ext>` — not copied here.
 | (explicit in text) | Overrides family/policy with the exact model named                |
 | `/afk`             | Toggle away mode on/off                                            |
 | `/reconcile`       | Re-read all on-disk state and report current status of everything |
+| `/fm-verbose`      | Toggle terse (default) vs full reconcile + wake output             |
 
 (Ship vs scout is inferred from the request, not a separate command — matching
 original firstmate's intake style. More family commands can be added as you gain
@@ -563,6 +571,12 @@ jiti (no build step).
 - Away alerts via `herdr notification show … --sound done` (verified); Pi's kitty
   `OSC 99` path (`notify.ts`) remains an available fallback.
 
+**(5) verbosity** — reconcile/wake detail toggle
+- Registers `/fm-verbose` (`pi.registerCommand`) that flips `state/.verbose`
+  (`on`/`off`, else toggle), and shows the current mode in the status bar.
+- Read by `summary.ts` on EVERY render (`buildReconcileSummary`, `formatWake`), so
+  it applies to both the reconcile injection and the wake/crewmate-update message.
+
 ### Hook → responsibility map
 
 | Extension | Key Pi hooks / APIs | Responsibility |
@@ -571,6 +585,7 @@ jiti (no build step).
 | **dispatch** | `registerCommand("gpt"/"claude"/…)`, `ctx.modelRegistry`/`ctx.scopedModels`, worktree + Herdr spawn | Family commands, model policy, hard-stop, create worktree + Herdr tab + crewmate |
 | **completion-watch** | `herdr agent wait` (event-driven), `before_agent_start` (drain + inject), `session_shutdown` (cleanup) | Detect `done`/`blocked` → wake queue → deliver on submit (or proactively under AFK); `done:` marker is the durable corroborator |
 | **afk** | `registerCommand("afk")`, `herdr notification show` | Toggle away mode; proactive surfacing + native Herdr notification |
+| **verbosity** | `registerCommand("fm-verbose")` | Toggle terse/full reconcile + wake rendering (`state/.verbose`) |
 
 ### Why the wake queue fits Pi exactly
 - Events written to `state/.wake-queue` on disk (durable).
