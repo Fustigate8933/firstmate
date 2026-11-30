@@ -37,6 +37,7 @@ import {
 	writeBrief,
 	writeTaskRecord,
 } from "./store.ts";
+import { ROLE_ENV, ROLE_FLAG } from "./role.ts";
 import type { TaskRecord, TaskShape } from "./types.ts";
 
 export interface SpawnRequest {
@@ -76,12 +77,25 @@ export function agentNameFor(project: string, id: string): string {
 	return name.length > 0 ? name : "fm-crew";
 }
 
-/** Build the pi launch args passed after `--` to `herdr agent start`. */
-function buildPiArgs(sessionId: string, preamblePath: string | undefined, model: ModelLike, thinking?: string): string[] {
+/** Build the pi launch args passed after `--` to `herdr agent start`.
+ *
+ * `--fm-role worker` is the ship-path role signal: `herdr worktree create`/
+ * `agent start` have no env passthrough (verified vs herdr 0.9.1 --help), but pi
+ * collects unknown long flags and applies them to extension flags registered via
+ * `pi.registerFlag` — see _shared/role.ts. Default (flag absent) stays primary.
+ */
+function buildPiArgs(
+	sessionId: string,
+	preamblePath: string | undefined,
+	model: ModelLike,
+	thinking?: string,
+	role: string = "worker",
+): string[] {
 	const modelRef = `${model.provider}/${model.id}`;
 	const args = ["--session-id", sessionId, "--model", modelRef];
 	if (preamblePath) args.push("--append-system-prompt", preamblePath);
 	if (thinking && thinking !== "off") args.push("--thinking", thinking);
+	if (role) args.push(`--${ROLE_FLAG}`, role);
 	return args;
 }
 
@@ -126,10 +140,12 @@ export async function spawnCrewmate(run: HerdrRunner, req: SpawnRequest): Promis
 		paneId = wt.paneId;
 	} else {
 		// scout: a sibling tab in the first mate's own workspace, cwd = project path
+		// (`tab create` DOES support --env, so scouts also carry the env role signal).
 		const tab = await tabCreate(run, {
 			workspace: process.env.HERDR_WORKSPACE_ID,
 			cwd: req.projectPath,
 			label,
+			env: { [ROLE_ENV]: "worker" },
 			focus: req.focus ?? false,
 		});
 		herdr = { workspaceId: tab.workspaceId, tabId: tab.tabId, paneId: tab.paneId };

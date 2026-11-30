@@ -29,6 +29,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 import { agentWait, makeRunner } from "../_shared/herdr.ts";
 import { fmNotify } from "../_shared/notify.ts";
+import { isWorker } from "../_shared/role.ts";
 import { snapshotOutcome } from "../_shared/outcome.ts";
 import { statusPath as statusPathFor } from "../_shared/paths.ts";
 import {
@@ -172,6 +173,12 @@ export default function completionWatch(pi: ExtensionAPI) {
 		aborter = new AbortController();
 		finalized.clear();
 
+		// ROLE GATE (§18): watching / finalizing / enqueueing is coordinator-only.
+		// A crewmate worker must not install agent-waits or status-file watchers —
+		// it would race the primary for the same completions and enqueue duplicate
+		// wake events into the shared queue.
+		if (isWorker(pi)) return;
+
 		const tasks = inFlightTasks();
 		for (const rec of tasks) {
 			// Restart-proof: a done: marker already present → finalize immediately.
@@ -185,6 +192,9 @@ export default function completionWatch(pi: ExtensionAPI) {
 	});
 
 	pi.on("before_agent_start", async (event, _ctx) => {
+		// ROLE GATE (§18): the wake queue belongs to the primary. Workers must not
+		// peek (no cross-lane summary injection) and must never clear it.
+		if (isWorker(pi)) return;
 		// Non-destructive peek: do NOT truncate the queue here. A before_agent_start
 		// can fire for a turn that is not the user reporting to the first mate
 		// (e.g. our own proactive wake self-trigger under AFK). We only CLEAR events
