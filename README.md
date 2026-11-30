@@ -61,6 +61,7 @@ state/                         runtime memory (gitignored)
 | `fm_update_task` (tool) | Append to a running crewmate's brief + re-ping it |
 | `fm_register_project` / `fm_set_active` / `fm_list_projects` (tools) | Registry |
 | `fm_cleanup_task` (tool) | Remove a finished task's worktree/tab (manual) |
+| `/fm-clean` | Same cleanup, human-driven: dry run by default, then `task-id` / `project/task-id` / `--all` (+ `--yes`) |
 | `/reconcile` | Re-read all on-disk state and report status |
 | `/afk` | Toggle away mode (proactive notifications) |
 
