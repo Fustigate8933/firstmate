@@ -11,6 +11,7 @@
  *   state/<project>/<id>.status
  *   state/.wake-queue          (global — single delivery stream)
  *   state/.afk                 (global — single toggle)
+ *   state/.verbose             (global — reconcile/wake verbosity toggle)
  *   config/{backend,model-policy.toml,branch-prefix,crewmate-preamble.md}
  *
  * All paths returned are ABSOLUTE, because crewmates run in their worktree cwd
@@ -43,6 +44,7 @@ export const statusPath = (project: string, id: string): string => path.join(pro
 
 export const wakeQueuePath = (): string => path.join(stateDir(), ".wake-queue");
 export const afkPath = (): string => path.join(stateDir(), ".afk");
+export const verbosePath = (): string => path.join(stateDir(), ".verbose");
 
 export const backendPath = (): string => path.join(configDir(), "backend");
 export const modelPolicyPath = (): string => path.join(configDir(), "model-policy.toml");
