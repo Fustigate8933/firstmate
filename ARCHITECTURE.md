@@ -319,6 +319,12 @@ firstmate-lite fights this three ways:
   memory.
 - **Manual command** (e.g. `/reconcile`): trigger the same re-read on demand, e.g.
   after being away.
+- **Display rule:** records with a terminal `cleaned` status (worktree/tab removed)
+  are never listed individually — only a compact "N cleaned hidden" count. Their
+  durable record + outcome snapshot stay on disk.
+- **Verbosity:** the reconciled summary and the "crewmate updates" wake message are
+  terse (≤3 lines) by default; `/fm-verbose` switches both to full detail and
+  persists the choice in `state/.verbose` (same mechanism as `/afk`).
 
 ### Pi-specific memory features worth adopting later (optional)
 - **Cheaper supervision branch** — run supervision/reconcile logic on a cheaper Pi
@@ -392,6 +398,7 @@ additional channel.
                                        #   (crewmate's `done:` marker lives here)
     .wake-queue                        # durable finished / decision events
     .afk                               # away-mode toggle state
+    .verbose                           # reconcile/wake verbosity toggle
   config/                              # local choices (gitignored)
     backend                            # = herdr
     model-policy                       # heavy/light + family rules
@@ -418,6 +425,7 @@ directories and are referenced by `data/projects.<ext>` — not copied here.
 | `/afk`             | Toggle away mode on/off                                            |
 | `/fm-clean`        | Clean finished tasks' worktrees/tabs (dry run by default; primary only) |
 | `/reconcile`       | Re-read all on-disk state and report current status of everything |
+| `/fm-verbose`      | Toggle terse (default) vs full reconcile + wake output             |
 
 (Ship vs scout is inferred from the request, not a separate command — matching
 original firstmate's intake style. More family commands can be added as you gain
@@ -616,6 +624,7 @@ jiti (no build step).
 | **afk** | `registerCommand("afk")`, `herdr notification show` | Toggle away mode; proactive surfacing + native Herdr notification |
 | **role** | `registerFlag("fm-role")` (single registrar); gate read from `FM_ROLE` env + argv | Declare the crewmate launch flag; every coordinator extension consults `isWorker(pi)` before acting |
 | **clean** | `registerCommand("fm-clean")` (primary only), `ctx.ui.confirm`, Herdr `worktree remove` / `tab close` | Human-driven cleanup: dry run by default, selection + confirmation, shares `performCleanup` with `fm_cleanup_task` |
+| **verbosity** | `registerCommand("fm-verbose")` | Toggle terse/full reconcile + wake rendering (`state/.verbose`) |
 
 ### Why the wake queue fits Pi exactly
 - Events written to `state/.wake-queue` on disk (durable).

@@ -41,7 +41,7 @@ import {
 	readAllTasks,
 	readTaskRecord,
 } from "../_shared/store.ts";
-import { buildRunningSweep } from "../_shared/summary.ts";
+import { buildRunningSweep, formatWake } from "../_shared/summary.ts";
 import type { TaskRecord, WakeEvent } from "../_shared/types.ts";
 
 export default function completionWatch(pi: ExtensionAPI) {
@@ -233,37 +233,4 @@ export default function completionWatch(pi: ExtensionAPI) {
 		aborter?.abort();
 		aborter = undefined;
 	});
-}
-
-/**
- * Render wake events + a non-terminal status sweep into an injected summary.
- * `events` are terminal transitions (done/blocked/edited) observed since the
- * last report; `running` are concise per-task lines for tasks that are still
- * working or still blocked (disk is ground truth).
- */
-function formatWake(events: WakeEvent[], running: string[] = []): string {
-	const lines: string[] = [];
-	lines.push("# firstmate: crewmate updates");
-	for (const ev of events) {
-		if (ev.kind === "done") {
-			lines.push(`- ✓ ${ev.project}/${ev.id} finished — ${ev.summary ?? ""}`);
-		} else if (ev.kind === "blocked") {
-			lines.push(`- ⚠ ${ev.project}/${ev.id} is BLOCKED — ${ev.summary ?? "needs your input"}`);
-		} else {
-			lines.push(`- ✎ ${ev.project}/${ev.id} was edited (${ev.summary ?? ""})`);
-		}
-	}
-	if (running.length > 0) {
-		// Don't repeat a task that already has a fresh transition line above.
-		const reported = new Set(events.map((e) => `${e.project}/${e.id}`));
-		const sweep = running.filter((l) => ![...reported].some((k) => l.includes(` ${k} `)));
-		if (sweep.length > 0) {
-			if (events.length > 0) lines.push("");
-			lines.push("Still in flight (from disk):");
-			lines.push(...sweep);
-		}
-	}
-	lines.push("");
-	lines.push("Report these to the user. For finished tasks, the outcome snapshot is in the task record.");
-	return lines.join("\n");
 }

@@ -26,6 +26,7 @@ import {
 	shipFallbackDirPath,
 	statusPath,
 	taskDir,
+	verbosePath,
 	wakeQueuePath,
 } from "./paths.ts";
 import type { ProjectEntry, Registry, TaskRecord, WakeEvent } from "./types.ts";
@@ -348,6 +349,31 @@ export function setAfk(on: boolean): void {
 export function toggleAfk(): boolean {
 	const next = !isAfk();
 	setAfk(next);
+	return next;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Verbosity flag (state/.verbose)
+// ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * Reconcile + crewmate-update verbosity. OFF (default) = terse output (≤3 lines
+ * per injected summary); ON = the full detailed dump. Persisted exactly like the
+ * AFK flag so the choice survives restarts, and re-read on every render.
+ */
+export function isVerbose(): boolean {
+	return (readIfExists(verbosePath())?.trim() ?? "off") === "on";
+}
+
+export function setVerbose(on: boolean): void {
+	ensureDir(path.dirname(verbosePath()));
+	writeAtomic(verbosePath(), on ? "on\n" : "off\n");
+}
+
+/** Toggle verbosity, returning the new state. */
+export function toggleVerbose(): boolean {
+	const next = !isVerbose();
+	setVerbose(next);
 	return next;
 }
 
