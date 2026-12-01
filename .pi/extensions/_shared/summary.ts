@@ -7,8 +7,8 @@
  * (possibly compacted) memory.
  */
 
-import { doneSummary, effectiveStatus, isAfk, readAllTasks, readRegistry } from "./store.ts";
-import type { TaskRecord } from "./types.ts";
+import { doneSummary, effectiveStatus, isAfk, isVerbose, readAllTasks, readRegistry } from "./store.ts";
+import type { Registry, TaskRecord, WakeEvent } from "./types.ts";
 
 function statusIcon(status: string): string {
 	switch (status) {
