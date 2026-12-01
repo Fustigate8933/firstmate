@@ -423,6 +423,7 @@ directories and are referenced by `data/projects.<ext>` — not copied here.
 | (bare request)     | Default-model policy picks family + model                         |
 | (explicit in text) | Overrides family/policy with the exact model named                |
 | `/afk`             | Toggle away mode on/off                                            |
+| `/fm-clean`        | Clean finished tasks' worktrees/tabs (dry run by default; primary only) |
 | `/reconcile`       | Re-read all on-disk state and report current status of everything |
 | `/fm-verbose`      | Toggle terse (default) vs full reconcile + wake output             |
 
@@ -529,7 +530,7 @@ and uses: `pi.on(event, handler)`, `pi.registerCommand(name, {...})`,
 `pi.registerTool({...})`, and `ctx.ui.*` for interaction. TS loads directly via
 jiti (no build step).
 
-### The five extensions
+### The six extensions
 
 **(1) reconcile** — session-start + disk ground truth
 - Hook: `pi.on("session_start", …)` (fires on `startup`, `new`, `resume`,
@@ -589,13 +590,29 @@ jiti (no build step).
   "Unknown option".
 - Gated for workers: reconcile injection + `/reconcile`, completion-watch watchers /
   wake queue / injected summaries, dispatch family commands and `fm_*` tools, `/afk`.
-  Not gated (workers keep them): all built-in coding tools, brief/prompt delivery,
-  and `status` writes — a crewmate still does its job and writes its `done:` marker.
-**(5) verbosity** — reconcile/wake detail toggle
-- Registers `/fm-verbose` (`pi.registerCommand`) that flips `state/.verbose`
-  (`on`/`off`, else toggle), and shows the current mode in the status bar.
-- Read by `summary.ts` on EVERY render (`buildReconcileSummary`, `formatWake`), so
-  it applies to both the reconcile injection and the wake/crewmate-update message.
+  `/fm-clean` is not merely refused in a worker — it is never registered, so the
+  command does not exist there at all. Not gated (workers keep them): all built-in
+  coding tools, brief/prompt delivery, and `status` writes — a crewmate still does
+  its job and writes its `done:` marker.
+
+**(6) clean** — primary-only `/fm-clean` cleanup command
+- The `fm_cleanup_task` tool is LLM-driven; `/fm-clean` gives the user the same
+  power directly. Removal mechanics live in one place (`_shared/cleanup.ts`:
+  `performCleanup` — remove the ship worktree workspace, else close the scout tab,
+  then mark the record `cleaned`), used by both. The command layer is selection,
+  dry-run, confirmation and reporting only.
+- Safe by default: **no arguments = dry run** (lists every task with its effective
+  status, its recorded Herdr handle, and why anything is ineligible; removes
+  nothing). Destructive forms: `<task-id>`, `<project>/<task-id>` (required when an
+  id exists in more than one project — ambiguity is refused, never guessed), or
+  `--all`.
+- Eligibility: effective status `done` (the durable `done:` marker wins — §6) or
+  `blocked`; `dispatched` (live crewmate) is never cleaned, `cleaned`/`failed` are
+  skipped with the reason printed.
+- Confirmation: `ctx.ui.confirm(title, plan)` when the session has dialog UI,
+  otherwise `--yes` is mandatory. No silent destructive path.
+- Records stay on disk with their outcome snapshot (display-only cleanup, same as
+  the tool), so reconcile keeps the durable history and shows the task as cleaned.
 
 ### Hook → responsibility map
 
@@ -606,6 +623,7 @@ jiti (no build step).
 | **completion-watch** | `herdr agent wait` (event-driven), `before_agent_start` (drain + inject), `session_shutdown` (cleanup) | Detect `done`/`blocked` → wake queue → deliver on submit (or proactively under AFK); `done:` marker is the durable corroborator |
 | **afk** | `registerCommand("afk")`, `herdr notification show` | Toggle away mode; proactive surfacing + native Herdr notification |
 | **role** | `registerFlag("fm-role")` (single registrar); gate read from `FM_ROLE` env + argv | Declare the crewmate launch flag; every coordinator extension consults `isWorker(pi)` before acting |
+| **clean** | `registerCommand("fm-clean")` (primary only), `ctx.ui.confirm`, Herdr `worktree remove` / `tab close` | Human-driven cleanup: dry run by default, selection + confirmation, shares `performCleanup` with `fm_cleanup_task` |
 | **verbosity** | `registerCommand("fm-verbose")` | Toggle terse/full reconcile + wake rendering (`state/.verbose`) |
 
 ### Why the wake queue fits Pi exactly
