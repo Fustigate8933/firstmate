@@ -7,16 +7,8 @@
  * (possibly compacted) memory.
  */
 
-import { doneSummary, isAfk, isVerbose, readAllTasks, readRegistry } from "./store.ts";
+import { doneSummary, effectiveStatus, isAfk, isVerbose, readAllTasks, readRegistry } from "./store.ts";
 import type { Registry, TaskRecord, WakeEvent } from "./types.ts";
-
-/** Human label for a task's effective status, preferring the durable done: marker. */
-function effectiveStatus(rec: TaskRecord): string {
-	// The done: marker is authoritative over the recorded status (§6).
-	const done = doneSummary(rec.project, rec.id);
-	if (done !== undefined) return "done";
-	return rec.status;
-}
 
 function statusIcon(status: string): string {
 	switch (status) {

@@ -5,6 +5,10 @@
  * ungated worker session re-injected the fleet reconcile summary and could
  * install completion watchers / drain the shared wake queue.
  *
+ * Also covers the primary-only `/fm-clean` command (dry run, selection,
+ * confirmation, eligibility) because its whole safety story is the role gate plus
+ * the shared cleanup module.
+ *
  * Harness: a fake ExtensionAPI (records handlers/commands/tools/flags + exec and
  * sendMessage calls) and a fake ExtensionContext. FM_HOME points at a throwaway
  * temp dir so no real firstmate state is read or written. Worker identity is
@@ -100,10 +104,11 @@ function fakePi(opts: { execStdout?: string } = {}): FakePi {
 	return pi;
 }
 
-function fakeCtx(pi: FakePi, hasUI = false) {
+function fakeCtx(pi: FakePi, hasUI = false, confirm?: (title: string, message: string) => Promise<boolean>) {
 	return {
 		hasUI,
 		ui: {
+			...(confirm ? { confirm } : {}),
 			notify(message: string) {
 				pi.notifications.push(message);
 			},
@@ -388,6 +393,191 @@ Deno.test("afk: WORKER cannot flip the global away-mode flag, PRIMARY can", asyn
 	await primary.commands.get("afk")!.handler("on", fakeCtx(primary, true));
 	assertEquals(store.isAfk(), true, "primary /afk still toggles away mode");
 	store.setAfk(false);
+});
+
+// ── /fm-clean (primary-only cleanup command) ──────────────────────────────
+
+const cleanExtension = (await import("../.pi/extensions/clean/index.ts")).default;
+const cleanup = await import("../.pi/extensions/_shared/cleanup.ts");
+
+/** Seed a task record in the throwaway home (cleanup fixtures). */
+function seedCleanTask(opts: {
+	project: string;
+	id: string;
+	status: "done" | "blocked" | "dispatched" | "failed" | "cleaned";
+	shape?: "ship" | "scout";
+	workspaceId?: string;
+	tabId?: string;
+	branch?: string;
+}): void {
+	const shape = opts.shape ?? "ship";
+	const tabId = opts.tabId ?? (opts.workspaceId ? `${opts.workspaceId}:t1` : undefined);
+	store.writeTaskRecord({
+		id: opts.id,
+		project: opts.project,
+		shape,
+		model: "fake/model",
+		sessionId: `fm-${opts.project}-${opts.id}`,
+		briefPath: paths.briefPath(opts.project, opts.id),
+		statusPath: paths.statusPath(opts.project, opts.id),
+		worktree: shape === "ship" ? `/tmp/wt-${opts.project}-${opts.id}` : undefined,
+		branch: opts.branch,
+		base: "HEAD",
+		herdr: { workspaceId: opts.workspaceId, tabId, paneId: undefined, agentName: `fm-${opts.project}-${opts.id}` },
+		status: opts.status,
+		createdAt: new Date().toISOString(),
+	});
+}
+
+/** A pi whose `herdr` execs succeed (valid success JSON) and record their calls. */
+const herdrPi = (): FakePi => fakePi({ execStdout: '{"result":{}}' });
+
+/** Run a /fm-clean command line against a fresh context. */
+async function runClean(
+	pi: FakePi,
+	args: string,
+	opts: { hasUI?: boolean; confirm?: (title: string, message: string) => Promise<boolean> } = {},
+): Promise<void> {
+	await pi.commands.get("fm-clean")!.handler(args, fakeCtx(pi, opts.hasUI ?? false, opts.confirm));
+}
+
+/** The last /fm-clean report sent to the session. */
+const lastReport = (pi: FakePi): string => pi.sentMessages[pi.sentMessages.length - 1]?.content ?? "";
+
+Deno.test("fm-clean: registered for PRIMARY only (a worker never gets the command)", async () => {
+	resetEnv();
+	await withArgvAsync(["--fm-role", "worker"], async () => {
+		const worker = fakePi();
+		cleanExtension(asApi(worker));
+		assertEquals(worker.commands.has("fm-clean"), false, "/fm-clean must not exist in a worker session");
+	});
+
+	const primary = fakePi();
+	cleanExtension(asApi(primary));
+	assert(primary.commands.has("fm-clean"), "primary registers /fm-clean");
+});
+
+Deno.test("fm-clean: no arguments is a DRY RUN — lists eligibility, removes nothing", async () => {
+	resetEnv();
+	seedCleanTask({ project: "dry", id: "task-1", status: "done", workspaceId: "w9", branch: "fm/dry/task-1" });
+	seedCleanTask({ project: "dry", id: "task-2", status: "dispatched", workspaceId: "w10" });
+
+	const pi = herdrPi();
+	cleanExtension(asApi(pi));
+	await runClean(pi, "");
+
+	assertEquals(pi.execCalls.length, 0, "a dry run touches no Herdr object");
+	const text = lastReport(pi);
+	assertStringIncludes(text, "dry run");
+	assertStringIncludes(text, "dry/task-1 [ship] done — worktree w9 + tab w9:t1");
+	assertStringIncludes(text, "dry/task-2");
+	assertStringIncludes(text, "running");
+	assertEquals(store.readTaskRecord("dry", "task-1")!.status, "done", "the record is untouched");
+	assertEquals(store.readTaskRecord("dry", "task-2")!.status, "dispatched");
+});
+
+Deno.test("fm-clean: one selector cleans exactly that task", async () => {
+	resetEnv();
+	seedCleanTask({ project: "one", id: "task-1", status: "done", workspaceId: "w21" });
+	seedCleanTask({ project: "one", id: "task-2", status: "done", workspaceId: "w22" });
+
+	const pi = herdrPi();
+	cleanExtension(asApi(pi));
+	await runClean(pi, "one/task-1 --yes");
+
+	assertEquals(store.readTaskRecord("one", "task-1")!.status, "cleaned");
+	assertEquals(store.readTaskRecord("one", "task-2")!.status, "done", "unselected tasks stay untouched");
+	assertEquals(pi.execCalls.length, 1);
+	assertEquals(pi.execCalls[0].command, "herdr");
+	assertEquals(pi.execCalls[0].args, ["worktree", "remove", "--workspace", "w21", "--force", "--trust-repository"]);
+	assertStringIncludes(lastReport(pi), "removed 1 task(s)");
+	assert(store.readTaskRecord("one", "task-1") !== undefined, "the record file survives (display-only cleanup)");
+});
+
+Deno.test("fm-clean: --all cleans eligible tasks and never a running one", async () => {
+	resetEnv();
+	seedCleanTask({ project: "allship", id: "task-1", status: "done", workspaceId: "w31" });
+	seedCleanTask({ project: "allblocked", id: "task-1", status: "blocked", shape: "scout", tabId: "w32:t1" });
+	seedCleanTask({ project: "allrun", id: "task-1", status: "dispatched", workspaceId: "w33" });
+
+	const pi = herdrPi();
+	cleanExtension(asApi(pi));
+	await runClean(pi, "--all --yes");
+
+	assertEquals(store.readTaskRecord("allship", "task-1")!.status, "cleaned");
+	assertEquals(store.readTaskRecord("allblocked", "task-1")!.status, "cleaned");
+	assertEquals(store.readTaskRecord("allrun", "task-1")!.status, "dispatched", "a live crewmate is never cleaned");
+
+	const touched = pi.execCalls.map((c) => c.args.join(" "));
+	assert(touched.some((a) => a.includes("remove --workspace w31")), "ship worktree removed");
+	assert(touched.some((a) => a === "tab close w32:t1"), "scout tab closed");
+	assert(!touched.some((a) => a.includes("w33")), "the running task's worktree is left alone");
+	assertStringIncludes(lastReport(pi), "allrun/task-1");
+	assertStringIncludes(lastReport(pi), "running");
+});
+
+Deno.test("fm-clean: an id present in two projects is refused, not guessed", async () => {
+	resetEnv();
+	seedCleanTask({ project: "proja", id: "task-77", status: "done", workspaceId: "w41" });
+	seedCleanTask({ project: "projb", id: "task-77", status: "done", workspaceId: "w42" });
+
+	const pi = herdrPi();
+	cleanExtension(asApi(pi));
+	await runClean(pi, "task-77 --yes");
+
+	assertEquals(pi.execCalls.length, 0, "nothing is removed on an ambiguous id");
+	assertEquals(store.readTaskRecord("proja", "task-77")!.status, "done");
+	assertEquals(store.readTaskRecord("projb", "task-77")!.status, "done");
+	const text = lastReport(pi);
+	assertStringIncludes(text, "more than one project");
+	assertStringIncludes(text, "proja/task-77");
+	assertStringIncludes(text, "projb/task-77");
+});
+
+Deno.test("fm-clean: destructive runs need a confirm or --yes (declined / no UI remove nothing)", async () => {
+	resetEnv();
+	seedCleanTask({ project: "confirm", id: "task-1", status: "done", workspaceId: "w51" });
+
+	const declined = herdrPi();
+	cleanExtension(asApi(declined));
+	let asked = 0;
+	await runClean(declined, "confirm/task-1", {
+		hasUI: true,
+		confirm: async () => {
+			asked++;
+			return false;
+		},
+	});
+	assertEquals(asked, 1, "the confirm dialog is used when UI is available");
+	assertEquals(declined.execCalls.length, 0);
+	assertEquals(store.readTaskRecord("confirm", "task-1")!.status, "done");
+	assertStringIncludes(lastReport(declined), "cancelled");
+
+	const confirmed = herdrPi();
+	cleanExtension(asApi(confirmed));
+	await runClean(confirmed, "confirm/task-1", { hasUI: true, confirm: async () => true });
+	assertEquals(store.readTaskRecord("confirm", "task-1")!.status, "cleaned", "an accepted confirm proceeds");
+
+	seedCleanTask({ project: "confirm", id: "task-2", status: "done", workspaceId: "w52" });
+	const noUi = herdrPi();
+	cleanExtension(asApi(noUi));
+	await runClean(noUi, "confirm/task-2", { hasUI: false });
+	assertEquals(noUi.execCalls.length, 0, "no UI and no --yes means no deletion");
+	assertEquals(store.readTaskRecord("confirm", "task-2")!.status, "done");
+	assertStringIncludes(lastReport(noUi), "--yes");
+});
+
+Deno.test("cleanup: the durable done: marker makes a task cleanable even if the record lags", () => {
+	resetEnv();
+	seedCleanTask({ project: "marker", id: "task-1", status: "dispatched", workspaceId: "w61" });
+	seedCleanTask({ project: "marker", id: "task-2", status: "dispatched", workspaceId: "w62" });
+	store.appendStatus("marker", "task-2", "done: finished the brief");
+
+	const byId = new Map(cleanup.cleanCandidates().filter((c) => c.rec.project === "marker").map((c) => [c.rec.id, c]));
+	assertEquals(byId.get("task-2")!.status, "done", "the done: marker is authoritative (§6)");
+	assertEquals(byId.get("task-2")!.skipReason, undefined);
+	assertEquals(byId.get("task-1")!.status, "dispatched");
+	assert(byId.get("task-1")!.skipReason !== undefined, "a dispatched task is never cleanable");
 });
 
 // ── spawn wiring + isolation ──────────────────────────────────────────────

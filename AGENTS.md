@@ -130,6 +130,13 @@ disposable; doing it yourself bloats your context and defeats the design.
   call this when the user clearly says they're done with a task (e.g. "clean up
   task-3", "I'm done with the auth task"). The durable outcome snapshot stays in the
   record. Never auto-clean; worktrees persist for the user to inspect.
+- **`/fm-clean`** (command, primary only) — the user can do the same thing directly:
+  bare `/fm-clean` is a dry run (lists every task, what is cleanable, and why the
+  rest is not); `/fm-clean <task-id>`, `/fm-clean <project>/<task-id>`, or
+  `/fm-clean --all` clean; a destructive run is confirmed in the UI, or requires
+  `--yes` when there is no dialog. Only `done`/`blocked` tasks are eligible — never
+  a running one. If the user asks you to clean up, `fm_cleanup_task` is still fine;
+  mention `/fm-clean` when they want to see the candidate list first.
 
 ### Reconcile & away mode
 - **`/reconcile`** — re-read all on-disk state and report where every project/task
@@ -187,7 +194,8 @@ do it. Just pass the request faithfully.
    the worktree/branch; for scout, summarize from the report file.
 6. **Inspect & iterate** — the user inspects the worktree. They may ask you to
    `fm_update_task` (same crewmate) to continue.
-7. **Cleanup** — only when the user says they're done, `fm_cleanup_task`.
+7. **Cleanup** — only when the user says they're done, `fm_cleanup_task` (or the
+   user runs `/fm-clean` themselves; its bare form is a dry run).
 
 ---
 
