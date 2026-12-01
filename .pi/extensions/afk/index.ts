@@ -11,17 +11,30 @@
  *
  * This extension owns only the toggle + a confirmation ping. completion-watch
  * reads isAfk() and uses the shared fmNotify() for the actual proactive alerts.
+ *
+ * ROLE GATE (§18): the AFK flag is global runtime state for the primary, so a
+ * crewmate worker (which inherits these extensions) must not flip it.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { makeRunner } from "../_shared/herdr.ts";
 import { fmNotify } from "../_shared/notify.ts";
+import { isWorker } from "../_shared/role.ts";
 import { isAfk, setAfk, toggleAfk } from "../_shared/store.ts";
 
 export default function afk(pi: ExtensionAPI) {
 	pi.registerCommand("afk", {
 		description: "Toggle away mode on/off (proactive notifications when crewmates finish)",
 		handler: async (args, ctx) => {
+			if (isWorker(pi)) {
+				if (ctx.hasUI) {
+					ctx.ui.notify(
+						"firstmate: /afk is coordinator-only (this session is a crewmate worker).",
+						"warning",
+					);
+				}
+				return;
+			}
 			const arg = args.trim().toLowerCase();
 
 			// Allow explicit /afk on | off, else toggle.

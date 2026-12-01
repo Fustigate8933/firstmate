@@ -13,9 +13,14 @@
  *    alongside the user's first message. (One-shot per session_start.)
  *  - /reconcile command → inject immediately and trigger a turn so the first mate
  *    reports on demand (e.g. after being away).
+ *
+ * ROLE GATE: reconciliation is coordinator-only (§18). A crewmate worker inherits
+ * these extensions but must never receive (or pay for) the fleet-wide summary, so
+ * every entry point below resolves the role first and no-ops for workers.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { isWorker } from "../_shared/role.ts";
 import { buildReconcileSummary } from "../_shared/summary.ts";
 
 export default function reconcile(pi: ExtensionAPI) {
@@ -25,6 +30,7 @@ export default function reconcile(pi: ExtensionAPI) {
 
 	pi.on("session_start", async (event, ctx) => {
 		pendingReconcile = true;
+		if (isWorker(pi)) return; // workers never reconcile the fleet
 		if (ctx.hasUI) {
 			const { shownTasks, activeTasks } = buildReconcileSummary();
 			ctx.ui.setStatus(
@@ -37,6 +43,7 @@ export default function reconcile(pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (_event, _ctx) => {
 		if (!pendingReconcile) return;
 		pendingReconcile = false;
+		if (isWorker(pi)) return; // no summary injection in a crewmate session
 		const summary = buildReconcileSummary();
 		return {
 			message: {
@@ -50,6 +57,13 @@ export default function reconcile(pi: ExtensionAPI) {
 	pi.registerCommand("reconcile", {
 		description: "Re-read all on-disk firstmate state and report current status",
 		handler: async (_args, ctx) => {
+			// Workers get a clear refusal instead of a fleet-wide report.
+			if (isWorker(pi)) {
+				if (ctx.hasUI) {
+					ctx.ui.notify("firstmate: /reconcile is coordinator-only (this session is a crewmate worker).", "warning");
+				}
+				return;
+			}
 			const summary = buildReconcileSummary();
 			// Clear the pending flag so we don't double-inject on the same turn.
 			pendingReconcile = false;

@@ -12,6 +12,7 @@
  */
 
 import * as fs from "node:fs";
+import * as path from "node:path";
 
 import { buildBrief } from "./brief.ts";
 import {
@@ -37,6 +38,7 @@ import {
 	writeBrief,
 	writeTaskRecord,
 } from "./store.ts";
+import { ROLE_ENV, ROLE_FLAG } from "./role.ts";
 import type { TaskRecord, TaskShape } from "./types.ts";
 
 export interface SpawnRequest {
@@ -76,12 +78,37 @@ export function agentNameFor(project: string, id: string): string {
 	return name.length > 0 ? name : "fm-crew";
 }
 
-/** Build the pi launch args passed after `--` to `herdr agent start`. */
-function buildPiArgs(sessionId: string, preamblePath: string | undefined, model: ModelLike, thinking?: string): string[] {
+/**
+ * Does this checkout carry firstmate's role extension? Only then may the launch
+ * carry `--fm-role`: pi hard-fails with "Unknown option: --fm-role" when no
+ * loaded extension declares the flag, and crewmates for OTHER projects (a scout
+ * in a dotfiles repo, a ship worktree under a non-firstmate project) load that
+ * project's extensions instead of ours. So the flag is opt-in on evidence.
+ */
+export function supportsRoleGate(projectPath: string): boolean {
+	return fs.existsSync(path.join(projectPath, ".pi", "extensions", "role", "index.ts"));
+}
+
+/** Build the pi launch args passed after `--` to `herdr agent start`.
+ *
+ * `--fm-role worker` is the ship-path role signal: `herdr worktree create` /
+ * `agent start` have no env passthrough (verified vs herdr 0.9.1 --help), so the
+ * pi command line is the only launcher-verified channel. pi accepts the flag
+ * because `extensions/role` declares it; see _shared/role.ts. When the target
+ * checkout does not carry that extension the flag is omitted (absent → primary).
+ */
+export function buildPiArgs(
+	sessionId: string,
+	preamblePath: string | undefined,
+	model: ModelLike,
+	thinking?: string,
+	role: string = "worker",
+): string[] {
 	const modelRef = `${model.provider}/${model.id}`;
 	const args = ["--session-id", sessionId, "--model", modelRef];
 	if (preamblePath) args.push("--append-system-prompt", preamblePath);
 	if (thinking && thinking !== "off") args.push("--thinking", thinking);
+	if (role) args.push(`--${ROLE_FLAG}`, role);
 	return args;
 }
 
@@ -126,10 +153,12 @@ export async function spawnCrewmate(run: HerdrRunner, req: SpawnRequest): Promis
 		paneId = wt.paneId;
 	} else {
 		// scout: a sibling tab in the first mate's own workspace, cwd = project path
+		// (`tab create` DOES support --env, so scouts also carry the env role signal).
 		const tab = await tabCreate(run, {
 			workspace: process.env.HERDR_WORKSPACE_ID,
 			cwd: req.projectPath,
 			label,
+			env: { [ROLE_ENV]: "worker" },
 			focus: req.focus ?? false,
 		});
 		herdr = { workspaceId: tab.workspaceId, tabId: tab.tabId, paneId: tab.paneId };
@@ -163,7 +192,13 @@ export async function spawnCrewmate(run: HerdrRunner, req: SpawnRequest): Promis
 		paneId,
 		kind: "pi",
 		timeoutMs: 45000,
-		piArgs: buildPiArgs(sessionId, preambleArg, req.model, req.thinkingLevel),
+		piArgs: buildPiArgs(
+			sessionId,
+			preambleArg,
+			req.model,
+			req.thinkingLevel,
+			supportsRoleGate(req.projectPath) ? "worker" : "",
+		),
 	});
 	herdr.agentName = started.name;
 

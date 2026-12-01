@@ -529,7 +529,7 @@ and uses: `pi.on(event, handler)`, `pi.registerCommand(name, {...})`,
 `pi.registerTool({...})`, and `ctx.ui.*` for interaction. TS loads directly via
 jiti (no build step).
 
-### The four extensions
+### The five extensions
 
 **(1) reconcile** — session-start + disk ground truth
 - Hook: `pi.on("session_start", …)` (fires on `startup`, `new`, `resume`,
@@ -571,6 +571,26 @@ jiti (no build step).
 - Away alerts via `herdr notification show … --sound done` (verified); Pi's kitty
   `OSC 99` path (`notify.ts`) remains an available fallback.
 
+**(5) role** — runtime role gate (coordinator vs crewmate)
+- Crewmates are launched with cwd inside a project checkout, so they inherit that
+  project's `.pi/extensions` — for firstmate tasks that is *this* extension set.
+  Without a gate a worker session re-injects the fleet reconcile summary on start
+  (measured: 23,368 chars re-billed 62x ≈ 347k tokens / 6.8% of one crewmate
+  session) and can install `agent wait`s + drain the shared wake queue, racing the
+  primary for completions.
+- Role is **explicit, never inferred from cwd/session id/prompt**. Sources, in
+  order: `FM_ROLE` env (set by `herdr tab create --env` for scouts) → `--fm-role`
+  in the pi launch args (both shapes; `herdr worktree create`/`agent start` have no
+  env passthrough) → **primary** (fail safe: a bare `pi` keeps full behavior).
+- This extension is the single registrar of `--fm-role` (pi fails extension load on
+  a duplicate registration and scopes `pi.getFlag()` to the registrar, so the value
+  is read process-wide from argv). `spawn.ts` only passes the flag when the target
+  checkout actually carries `.pi/extensions/role/` — otherwise pi hard-fails with
+  "Unknown option".
+- Gated for workers: reconcile injection + `/reconcile`, completion-watch watchers /
+  wake queue / injected summaries, dispatch family commands and `fm_*` tools, `/afk`.
+  Not gated (workers keep them): all built-in coding tools, brief/prompt delivery,
+  and `status` writes — a crewmate still does its job and writes its `done:` marker.
 **(5) verbosity** — reconcile/wake detail toggle
 - Registers `/fm-verbose` (`pi.registerCommand`) that flips `state/.verbose`
   (`on`/`off`, else toggle), and shows the current mode in the status bar.
@@ -585,6 +605,7 @@ jiti (no build step).
 | **dispatch** | `registerCommand("gpt"/"claude"/…)`, `ctx.modelRegistry`/`ctx.scopedModels`, worktree + Herdr spawn | Family commands, model policy, hard-stop, create worktree + Herdr tab + crewmate |
 | **completion-watch** | `herdr agent wait` (event-driven), `before_agent_start` (drain + inject), `session_shutdown` (cleanup) | Detect `done`/`blocked` → wake queue → deliver on submit (or proactively under AFK); `done:` marker is the durable corroborator |
 | **afk** | `registerCommand("afk")`, `herdr notification show` | Toggle away mode; proactive surfacing + native Herdr notification |
+| **role** | `registerFlag("fm-role")` (single registrar); gate read from `FM_ROLE` env + argv | Declare the crewmate launch flag; every coordinator extension consults `isWorker(pi)` before acting |
 | **verbosity** | `registerCommand("fm-verbose")` | Toggle terse/full reconcile + wake rendering (`state/.verbose`) |
 
 ### Why the wake queue fits Pi exactly

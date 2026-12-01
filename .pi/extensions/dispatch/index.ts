@@ -14,6 +14,11 @@
  *
  * Model source of truth is the live list (scopedModels when scoped, else
  * modelRegistry.getAvailable()). A requested family with no model → hard stop.
+ *
+ * ROLE GATE (§18): dispatch is the coordinator's job. Every command/tool below is
+ * refused in a crewmate worker session (which inherits these extensions because
+ * it runs from a firstmate worktree), so a worker cannot spawn, re-point, or
+ * clean up the fleet.
  */
 
 import * as fs from "node:fs";
@@ -33,6 +38,19 @@ import {
 	updateTaskRecord,
 } from "../_shared/store.ts";
 import { appendAndReping, spawnCrewmate } from "../_shared/spawn.ts";
+import { isWorker } from "../_shared/role.ts";
+
+/**
+ * Coordinator-only guard. Returns a refusal message in a crewmate worker session,
+ * undefined for the primary. Fail-safe lives in _shared/role.ts (unknown → primary).
+ */
+function workerDenial(pi: ExtensionAPI, action: string): string | undefined {
+	if (!isWorker(pi)) return undefined;
+	return (
+		`firstmate: ${action} is coordinator-only, and this session runs as a crewmate worker. ` +
+		"Do your assigned brief and write your done: marker; the first mate dispatches and manages tasks."
+	);
+}
 
 /** Pull the live, runnable model list as plain {id, provider}. */
 async function liveModels(ctx: ExtensionContext): Promise<ModelLike[]> {
@@ -174,6 +192,11 @@ export default function dispatch(pi: ExtensionAPI) {
 		pi.registerCommand(family, {
 			description: `Dispatch a crewmate using the best ${family.toUpperCase()} model for the task`,
 			handler: async (args, ctx) => {
+				const denied = workerDenial(pi, `/${family}`);
+				if (denied) {
+					if (ctx.hasUI) ctx.ui.notify(denied, "warning");
+					return;
+				}
 				const request = args.trim();
 				if (!request) {
 					ctx.ui.notify(`Usage: /${family} <task description>`, "info");
@@ -221,6 +244,8 @@ export default function dispatch(pi: ExtensionAPI) {
 			base: Type.Optional(Type.String({ description: "ship only: base git ref for the worktree (default HEAD)." })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const denied = workerDenial(pi, "fm_dispatch");
+			if (denied) return { content: [{ type: "text", text: denied }], details: {} };
 			const result = await doDispatch(pi, ctx as ExtensionContext, {
 				request: params.request,
 				shape: params.shape as Shape,
@@ -249,6 +274,8 @@ export default function dispatch(pi: ExtensionAPI) {
 			update: Type.String({ description: "The instruction to append to the brief." }),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const denied = workerDenial(pi, "fm_update_task");
+			if (denied) return { content: [{ type: "text", text: denied }], details: {} };
 			const rec = readTaskRecord(params.project, params.id);
 			if (!rec) return { content: [{ type: "text", text: `No task record for ${params.project}/${params.id}.` }], details: {} };
 			const target = rec.herdr.agentName ?? rec.herdr.tabId;
@@ -285,6 +312,8 @@ export default function dispatch(pi: ExtensionAPI) {
 			path: Type.String({ description: "Absolute path to the existing project directory." }),
 		}),
 		async execute(_toolCallId, params) {
+			const denied = workerDenial(pi, "fm_register_project");
+			if (denied) return { content: [{ type: "text", text: denied }], details: {} };
 			if (!fs.existsSync(params.path)) {
 				return { content: [{ type: "text", text: `Path does not exist: ${params.path}` }], details: {} };
 			}
@@ -308,6 +337,8 @@ export default function dispatch(pi: ExtensionAPI) {
 		promptGuidelines: ["Use fm_set_active when the user switches which project is current."],
 		parameters: Type.Object({ name: Type.String({ description: "Project name to make active." }) }),
 		async execute(_toolCallId, params) {
+			const denied = workerDenial(pi, "fm_set_active");
+			if (denied) return { content: [{ type: "text", text: denied }], details: {} };
 			try {
 				const reg = setActiveProject(params.name);
 				return { content: [{ type: "text", text: `Active project is now ${reg.active}.` }], details: {} };
@@ -324,6 +355,8 @@ export default function dispatch(pi: ExtensionAPI) {
 		promptGuidelines: ["Use fm_list_projects to see registered projects and the active one."],
 		parameters: Type.Object({}),
 		async execute() {
+			const denied = workerDenial(pi, "fm_list_projects");
+			if (denied) return { content: [{ type: "text", text: denied }], details: {} };
 			const reg = readRegistry();
 			const names = Object.keys(reg.projects);
 			if (names.length === 0) {
@@ -351,6 +384,8 @@ export default function dispatch(pi: ExtensionAPI) {
 			id: Type.String({ description: "Task id to clean up, e.g. task-3." }),
 		}),
 		async execute(_toolCallId, params) {
+			const denied = workerDenial(pi, "fm_cleanup_task");
+			if (denied) return { content: [{ type: "text", text: denied }], details: {} };
 			const rec = readTaskRecord(params.project, params.id);
 			if (!rec) return { content: [{ type: "text", text: `No task record for ${params.project}/${params.id}.` }], details: {} };
 			const run = makeRunner((command, a, o) => pi.exec(command, a, o));
